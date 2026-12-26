@@ -35,9 +35,12 @@ def verified(number, head, base, now, read):
     if runs["total_count"] != len(runs["workflow_runs"]):
         return False
     for path, names in CHECKS.items():
-        run = max((r for r in runs["workflow_runs"] if r["path"] == path),
-                  key=lambda r: r["id"], default=None)
-        if not run or run["event"] != "pull_request" or not passed(run, head):
+        candidates = [r for r in runs["workflow_runs"] if r["path"] == path]
+        if not candidates or any(r["status"] != "completed" for r in candidates):
+            return False
+        # 과거 실행을 재시도해도 원래 실행 번호를 유지한다.
+        run = max(candidates, key=lambda r: (r["updated_at"], r["id"]))
+        if run["event"] != "pull_request" or not passed(run, head):
             return False
         suite = read(f"check-suites/{run['check_suite_id']}")
         if suite["app"]["id"] != ACTIONS or suite["head_sha"] != head:
@@ -69,13 +72,20 @@ def merge_one(numbers, base, now, read, merge):
     if not protected(read):
         raise RuntimeError("main의 필수 검사 설정을 확인하세요.")
     for number in numbers:
-        pr = read(f"pulls/{number}")
-        head = pr["head"]["sha"]
-        if ready(pr, base) and verified(number, head, base, now, read):
+        try:
+            pr = read(f"pulls/{number}")
+            head = pr["head"]["sha"]
+            if not ready(pr, base) or not verified(number, head, base, now, read):
+                continue
             current = read(f"pulls/{number}")
-            if ready(current, base) and current["head"]["sha"] == head:
-                merge(number, head)
-                return
+            if not ready(current, base) or current["head"]["sha"] != head:
+                continue
+        except (subprocess.CalledProcessError, KeyError, TypeError, ValueError) as error:
+            print(f"PR #{number} 조회 실패 · {type(error).__name__}")
+            continue
+        if merge(number, head):
+            return
+        print(f"PR #{number} 병합 거절")
 
 
 def api(path, *args):
@@ -84,10 +94,27 @@ def api(path, *args):
 
 
 def squash(number, head):
-    result = api(f"pulls/{number}/merge", "-X", "PUT", "-f", f"sha={head}", "-f", "merge_method=squash")
-    if not result["merged"]:
-        raise RuntimeError(f"PR #{number} 병합 실패")
+    try:
+        result = api(f"pulls/{number}/merge", "-X", "PUT", "-f", f"sha={head}", "-f", "merge_method=squash")
+    except subprocess.CalledProcessError as error:
+        if json.loads(error.output).get("status") in {"405", "409", "422"}:
+            return False
+        raise
+    if result["merged"] is False:
+        return False
+    if result["merged"] is not True:
+        raise RuntimeError(f"PR #{number} 병합 결과 미확인")
     print(f"PR #{number} 병합 완료 · {result['sha']}")
+    # GITHUB_TOKEN으로 병합하면 push 이벤트가 후속 워크플로를 시작하지 않는다.
+    failures = []
+    for workflow in ("ci.yml", "coverage.yml"):
+        try:
+            subprocess.run(["gh", "workflow", "run", workflow, "--ref", "main"], check=True)
+        except subprocess.CalledProcessError:
+            failures.append(workflow)
+    if failures:
+        raise RuntimeError(f"main 후속 실행 실패 · {failures}")
+    return True
 
 
 if __name__ == "__main__":

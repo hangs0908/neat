@@ -1,6 +1,7 @@
+import subprocess
 import unittest
 from datetime import datetime, timezone
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from auto_merge import CHECKS, merge_one, squash
 
@@ -22,7 +23,7 @@ class AutoMergeTests(unittest.TestCase):
                 dict(total_count=2, workflow_runs=self.runs),
         }
         for index, (path, names) in enumerate(CHECKS.items(), 1):
-            self.runs.append(dict(id=index, path=path, event="pull_request", status="completed",
+            self.runs.append(dict(id=index, updated_at="2026-12-27T00:00:00Z", path=path, event="pull_request", status="completed",
                                   conclusion="success", head_sha="head", check_suite_id=index,
                                   pull_requests=[dict(number=11, base=base, head=head)]))
             self.data[f"check-suites/{index}"] = dict(app=dict(id=15368), head_sha="head",
@@ -104,13 +105,57 @@ class AutoMergeTests(unittest.TestCase):
 
     @patch("auto_merge.api", return_value={"merged": False})
     def test_squash_pins_head_and_rejects_unsuccessful_response(self, api):
-        with self.assertRaises(RuntimeError):
-            squash(11, "head")
+        self.assertFalse(squash(11, "head"))
         api.assert_called_once_with("pulls/11/merge", "-X", "PUT", "-f", "sha=head",
                                     "-f", "merge_method=squash")
 
-    def test_api_error(self):
-        del self.data["check-suites/1"]
-        with self.assertRaises(KeyError):
+    def test_old_run_retried_on_same_commit(self):
+        self.runs.append(dict(self.runs[0], id=0, updated_at="2026-12-27T00:45:00Z"))
+        self.data["actions/runs?event=pull_request&head_sha=head&per_page=100"]["total_count"] = 3
+        self.data["actions/runs/0/jobs?filter=latest&per_page=100"] = dict(
+            total_count=1, jobs=[dict(self.checks[0], completed_at="2026-12-27T00:45:00Z")])
+        for status in ["queued", "in_progress", "completed"]:
+            self.runs[-1]["status"] = status
+            merge_one([11], "base", self.now, self.data.__getitem__, self.merge)
+            self.merge.assert_not_called()
+
+    def test_api_error_only_skips_affected_pr(self):
+        merge_one([42, 11], "base", self.now, self.data.__getitem__, self.merge)
+        self.merge.assert_called_once_with(11, "head")
+
+    def test_confirmed_rejection_continues_but_ambiguous_merge_stops(self):
+        self.data["pulls/12"] = dict(self.pr, number=12)
+        for run in self.runs:
+            run["pull_requests"].append(self.data["pulls/12"])
+        self.merge.side_effect = [False, True]
+        self.attempt()
+        self.assertEqual(self.merge.call_args_list, [call(11, "head"), call(12, "head")])
+        self.merge.reset_mock()
+        self.merge.side_effect = TimeoutError
+        with self.assertRaises(TimeoutError):
             self.attempt()
-        self.merge.assert_not_called()
+        self.merge.assert_called_once()
+
+    @patch("auto_merge.api", return_value={"merged": True, "sha": "new"})
+    @patch("auto_merge.subprocess.run")
+    def test_both_workflows_dispatched_after_merge(self, run, api):
+        self.assertTrue(squash(11, "head"))
+        self.assertEqual(run.call_args_list, [
+            call(["gh", "workflow", "run", name, "--ref", "main"], check=True)
+            for name in ("ci.yml", "coverage.yml")])
+
+    @patch("auto_merge.api")
+    def test_conflict_vs_unknown_error(self, api):
+        api.side_effect = subprocess.CalledProcessError(1, "gh", output=b'{"status":"409"}')
+        self.assertFalse(squash(11, "head"))
+        api.side_effect = subprocess.CalledProcessError(1, "gh", output=b'{"status":"500"}')
+        with self.assertRaises(subprocess.CalledProcessError):
+            squash(11, "head")
+
+    @patch("auto_merge.api", return_value={"merged": True, "sha": "new"})
+    @patch("auto_merge.subprocess.run")
+    def test_dispatch_failure_still_attempts_second_workflow(self, run, api):
+        run.side_effect = [subprocess.CalledProcessError(1, "gh"), None]
+        with self.assertRaises(RuntimeError):
+            squash(11, "head")
+        self.assertEqual(run.call_count, 2)
