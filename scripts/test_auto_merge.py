@@ -172,3 +172,20 @@ class AutoMergeTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             squash(11, "head")
         self.assertEqual(run.call_count, 2)
+
+    def test_only_latest_run_must_match_base(self):
+        previous = dict(self.runs[0], id=0, pull_requests=[self.pr.copy()])
+        self.runs.append(previous)
+        self.data["actions/runs?event=pull_request&head_sha=head&per_page=100"]["total_count"] = 3
+        self.data["actions/runs/0/jobs?filter=latest&per_page=100"] = self.data[
+            "actions/runs/1/jobs?filter=latest&per_page=100"]
+        for old_base in [dict(ref="main", sha="old"), dict(ref="dev", sha="base")]:
+            with self.subTest(base=old_base):
+                previous["pull_requests"][0]["base"] = old_base
+                previous["updated_at"] = "2026-12-26T20:00:00Z"
+                self.attempt()
+                self.merge.assert_called_once_with(11, "head")
+                self.merge.reset_mock()
+                previous["updated_at"] = "2026-12-27T00:01:00Z"
+                merge_one([11], "base", self.now, self.data.__getitem__, self.merge)
+                self.merge.assert_not_called()

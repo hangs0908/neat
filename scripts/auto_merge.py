@@ -50,15 +50,16 @@ def verified(number, head, base, now, read):
                 return False
             for pr in links:
                 if pr["number"] == number:
-                    if (pr["head"]["sha"] != head or pr["base"]["ref"] != "main"
-                            or pr["base"]["sha"] != base):
+                    if pr["head"]["sha"] != head:
                         return False
-                    candidates.append(run)
+                    candidates.append((run, pr["base"]))
                     break
-        if not candidates or any(r["status"] != "completed" for r in candidates):
+        if not candidates or any(r["status"] != "completed" for r, _ in candidates):
             return False
         # 과거 실행을 재시도해도 원래 실행 번호를 유지한다.
-        run = max(candidates, key=lambda r: (r["updated_at"], r["id"]))
+        run, target = max(candidates, key=lambda pair: (pair[0]["updated_at"], pair[0]["id"]))
+        if target["ref"] != "main" or target["sha"] != base:
+            return False
         if run["event"] != "pull_request" or not passed(run, head):
             return False
         result = read(f"actions/runs/{run['id']}/jobs?filter=latest&per_page=100")
