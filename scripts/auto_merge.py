@@ -35,19 +35,31 @@ def verified(number, head, base, now, read):
     if runs["total_count"] != len(runs["workflow_runs"]):
         return False
     for path, names in CHECKS.items():
-        candidates = [r for r in runs["workflow_runs"] if r["path"] == path]
+        candidates = []
+        for run in runs["workflow_runs"]:
+            if run["path"] != path:
+                continue
+            links = run["pull_requests"]
+            if links and all(p["number"] != number for p in links):
+                continue
+            suite = read(f"check-suites/{run['check_suite_id']}")
+            if suite["app"]["id"] != ACTIONS or suite["head_sha"] != head:
+                return False
+            links = links or suite["pull_requests"]
+            if not links:
+                return False
+            for pr in links:
+                if pr["number"] == number:
+                    if (pr["head"]["sha"] != head or pr["base"]["ref"] != "main"
+                            or pr["base"]["sha"] != base):
+                        return False
+                    candidates.append(run)
+                    break
         if not candidates or any(r["status"] != "completed" for r in candidates):
             return False
         # 과거 실행을 재시도해도 원래 실행 번호를 유지한다.
         run = max(candidates, key=lambda r: (r["updated_at"], r["id"]))
         if run["event"] != "pull_request" or not passed(run, head):
-            return False
-        suite = read(f"check-suites/{run['check_suite_id']}")
-        if suite["app"]["id"] != ACTIONS or suite["head_sha"] != head:
-            return False
-        links = run["pull_requests"] or suite["pull_requests"]
-        if not any(p["number"] == number and p["head"]["sha"] == head
-                   and p["base"]["ref"] == "main" and p["base"]["sha"] == base for p in links):
             return False
         result = read(f"actions/runs/{run['id']}/jobs?filter=latest&per_page=100")
         jobs = result["jobs"]

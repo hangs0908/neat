@@ -87,6 +87,19 @@ class AutoMergeTests(unittest.TestCase):
         merge_one([11], "base", self.now, self.data.__getitem__, self.merge)
         self.merge.assert_not_called()
 
+    def test_same_head_other_pr_retry_does_not_block_but_unknown_link_does(self):
+        other = dict(self.runs[0], id=3, status="queued", check_suite_id=3,
+                     pull_requests=[dict(self.pr, number=12)])
+        self.runs.append(other)
+        self.data["actions/runs?event=pull_request&head_sha=head&per_page=100"]["total_count"] = 3
+        self.attempt()
+        self.merge.assert_called_once_with(11, "head")
+        self.merge.reset_mock()
+        self.data["check-suites/3"] = dict(self.data["check-suites/1"], pull_requests=[])
+        other["pull_requests"] = []
+        merge_one([11], "base", self.now, self.data.__getitem__, self.merge)
+        self.merge.assert_not_called()
+
     def test_rerun_waits_for_last_of_three_retried_jobs(self):
         for job in self.checks[:5]:
             job["completed_at"] = "2026-12-26T23:00:00Z"
