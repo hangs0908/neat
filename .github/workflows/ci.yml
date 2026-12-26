@@ -25,6 +25,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: 자동 병합 정책 검사
+        run: python3 -B -m unittest discover -s scripts -p test_auto_merge.py
       - name: 개발 도구 확인
         run: |
           xcodebuild -version
