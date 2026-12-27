@@ -12,8 +12,8 @@
 
 ## 자동 병합
 
-- `main` 대상의 열린 일반 PR은 최신 커밋에서 마지막 필수 검사가 성공한 지 1시간이 지나면 다음 예약 실행에서 squash 병합한다. `.github/workflows/auto-merge.yml`은 약 5분마다 신뢰된 `main`의 코드만 실행한다. 실행 지연이 있을 수 있다. 병합을 보류하려면 초안으로 전환한다. 자동 병합 직후에는 `main`의 `ci.yml`과 `coverage.yml`을 직접 호출해 빌드·테스트와 SonarQube 분석을 실행한다.
-- GitHub Actions의 `ci.yml`에서 ‘빌드 및 테스트’, `coverage.yml`에서 ‘coverage’와 ‘패키지 테스트 (패키지명)’ 6개(MenuBarModel, ThawConcurrency, ThawLayout, ThawAX, ThawCapture, ThawUI)가 필수다. `main`의 최신 상태 요구 규칙과 `scripts/auto_merge.py`의 검사 목록을 함께 유지한다. 로컬 정책 검사는 `python3 -B -m unittest discover -s scripts -p test_auto_merge.py`로 실행한다.
+- `main` 대상의 열린 일반 PR은 최신 커밋에서 마지막 필수 검사가 성공한 지 1시간이 지나면 다음 예약 실행에서 squash 병합한다. `.github/workflows/auto-merge.yml`은 약 5분마다 신뢰된 `main`의 코드만 실행한다. 예약 지연에 대비해 PR의 두 CI 워크플로가 각각 성공할 때도 GitHub 환경 `auto-merge-delay`의 60분 대기 후 같은 조건을 재검사한다. 환경은 `main`에만 허용하고 대기 시간은 60분으로 유지한다. 병합을 보류하려면 초안으로 전환한다. 자동 병합 직후에는 `main`의 `ci.yml`과 `coverage.yml`을 직접 호출해 빌드·테스트와 SonarQube 분석을 실행한다.
+- GitHub Actions의 `ci.yml`에서 ‘빌드 및 테스트’, `coverage.yml`에서 ‘coverage’와 ‘패키지 테스트 (패키지명)’ 6개(MenuBarModel, ThawConcurrency, ThawLayout, ThawAX, ThawCapture, ThawUI)가 필수다. `main`의 최신 상태 요구 규칙과 `scripts/auto_merge.py`의 검사 목록을 함께 유지한다. 로컬 정책 검사는 Python 3와 Ruby 표준 라이브러리가 있는 환경에서 `python3 -B -m unittest discover -s scripts -p test_auto_merge.py`로 실행한다.
 - 초안·충돌·검사 누락·실패·취소·실행 중이거나 PR과 검사 결과의 연결을 확인할 수 없으면 병합하지 않는다. 새 커밋이나 재실행이 있으면 최종 성공 시각부터 다시 1시간을 기다린다. 다른 PR의 병합으로 뒤처지면 작업 브랜치에 최신 `main`을 반영하고 변경을 push해 전체 필수 검사를 다시 받는다.
 
 ## 구현 완료 전 실제 조작 검증
