@@ -3,18 +3,36 @@ name: 필수 검사 통과 후 자동 병합
 on:
   schedule:
     - cron: '3-59/5 * * * *'
+  workflow_run:
+    workflows: [Neat CI, 테스트 커버리지]
+    types: [completed]
 
-permissions:
-  actions: write
-  checks: read
-  contents: write
-  pull-requests: read
-
-concurrency: main-auto-merge
+permissions: {}
 
 jobs:
+  delay:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success'
+    environment:
+      name: auto-merge-delay
+      deployment: false
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'PR 검사 후 환경 대기 완료'
+
   merge:
-    if: github.ref == 'refs/heads/main'
+    needs: delay
+    if: >-
+      github.ref == 'refs/heads/main' && !cancelled() &&
+      (github.event_name == 'schedule' || needs.delay.result == 'success')
+    concurrency: main-auto-merge
+    permissions:
+      actions: write
+      checks: read
+      contents: write
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

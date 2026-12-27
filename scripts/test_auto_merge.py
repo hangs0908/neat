@@ -1,9 +1,34 @@
+import json
 import subprocess
 import unittest
 from datetime import datetime, timezone
+from pathlib import Path
 from unittest.mock import Mock, call, patch
 
 from auto_merge import CHECKS, merge_one, squash
+
+
+class WorkflowTests(unittest.TestCase):
+    def test_ci_delay_and_independent_schedule(self):
+        path = Path(__file__).resolve().parents[1] / ".github/workflows/auto-merge.yml"
+        workflow = json.loads(subprocess.check_output([
+            "ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.safe_load(File.read(ARGV[0])))", str(path)
+        ]))
+        events = workflow.get("on") or workflow["true"]
+        self.assertTrue(events["schedule"][0]["cron"])
+        self.assertEqual(events["workflow_run"], {
+            "workflows": ["Neat CI", "테스트 커버리지"], "types": ["completed"]})
+        delay = workflow["jobs"]["delay"]
+        self.assertEqual(delay["environment"], {"name": "auto-merge-delay", "deployment": False})
+        self.assertEqual(delay["if"], "github.event_name == 'workflow_run' && "
+                         "github.event.workflow_run.event == 'pull_request' && "
+                         "github.event.workflow_run.conclusion == 'success'")
+        self.assertNotIn("concurrency", workflow)
+        merge = workflow["jobs"]["merge"]
+        self.assertEqual(merge["needs"], "delay")
+        self.assertEqual(merge["concurrency"], "main-auto-merge")
+        self.assertEqual(merge["if"], "github.ref == 'refs/heads/main' && !cancelled() && "
+                         "(github.event_name == 'schedule' || needs.delay.result == 'success')")
 
 
 class AutoMergeTests(unittest.TestCase):
